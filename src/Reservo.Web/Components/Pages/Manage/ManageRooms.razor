@@ -1,0 +1,72 @@
+@page "/manage/rooms"
+@attribute [Authorize(Policy = AppPolicies.Manager)]
+@inject RoomsClient Client
+@inject ILogger<ManageRooms> Logger
+
+<PageTitle>Parc de salles · Reservo</PageTitle>
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="mb-0">Parc de salles</h1>
+    <a class="btn btn-primary" href="/manage/rooms/new">Ajouter une salle</a>
+</div>
+
+@if (Saved == true)
+{
+    <div class="alert alert-success" role="status">Salle enregistrée.</div>
+}
+<ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="/manage/rooms" />
+
+@if (rooms is not null)
+{
+    <div class="table-responsive">
+        <table class="table align-middle">
+            <thead>
+                <tr><th>Salle</th><th>Bâtiment</th><th>Capacité</th><th>Équipements</th><th>Statut</th><th></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var room in rooms)
+                {
+                    <tr class="@(room.IsActive ? null : "table-secondary")">
+                        <td><a href="@($"/rooms/{room.Id}")">@room.Name</a></td>
+                        <td>@room.BuildingName</td>
+                        <td>@room.Capacity</td>
+                        <td class="small">@(string.Join(", ", room.Equipments))</td>
+                        <td>
+                            @if (room.IsActive)
+                            {
+                                <span class="badge text-bg-success">Active</span>
+                            }
+                            else
+                            {
+                                <span class="badge text-bg-secondary">Inactive</span>
+                            }
+                        </td>
+                        <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="@($"/manage/rooms/{room.Id}")">Modifier</a></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "saved")]
+    public bool? Saved { get; set; }
+
+    private List<RoomSummaryResponse>? rooms;
+    private bool sessionExpired;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            rooms = await Client.SearchAsync(new RoomSearch(), CancellationToken.None, includeInactive: true);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Lecture du parc de salles impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+        }
+    }
+}

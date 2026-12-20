@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Reservo.ApiService/Reservo.ApiService.csproj" />
+    <Project Path="src/Reservo.AppHost/Reservo.AppHost.csproj" />
+    <Project Path="src/Reservo.Contracts/Reservo.Contracts.csproj" />
+    <Project Path="src/Reservo.Persistence/Reservo.Persistence.csproj" />
+    <Project Path="src/Reservo.ServiceDefaults/Reservo.ServiceDefaults.csproj" />
+    <Project Path="src/Reservo.Web/Reservo.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Reservo.ApiService.Tests/Reservo.ApiService.Tests.csproj" />
+    <Project Path="tests/Reservo.Contracts.Tests/Reservo.Contracts.Tests.csproj" />
+  </Folder>
+</Solution>

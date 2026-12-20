@@ -1,0 +1,32 @@
+<div class="card h-100 room-card @(Room.IsActive ? null : "inactive")">
+    <div class="card-body">
+        <h2 class="h5 card-title mb-1">
+            <a href="@($"/rooms/{Room.Id}")">@Room.Name</a>
+            @if (!Room.IsActive)
+            {
+                <span class="badge text-bg-secondary ms-1">Inactive</span>
+            }
+        </h2>
+        <p class="card-subtitle text-muted small mb-2">@Room.BuildingName · @Room.Capacity place(s)</p>
+        <div class="d-flex flex-wrap gap-1">
+            @foreach (var equipment in Room.Equipments)
+            {
+                <span class="badge rounded-pill text-bg-light border">@equipment</span>
+            }
+        </div>
+    </div>
+    @if (ChildContent is not null)
+    {
+        <div class="card-footer bg-transparent border-0 pt-0">
+            @ChildContent
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public RoomSummaryResponse Room { get; set; } = default!;
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

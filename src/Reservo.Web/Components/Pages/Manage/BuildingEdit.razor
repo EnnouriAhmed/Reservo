@@ -1,0 +1,149 @@
+@page "/manage/buildings/new"
+@page "/manage/buildings/{Id:int}"
+@attribute [Authorize(Policy = AppPolicies.Manager)]
+@using FluentValidation
+@inject RoomsClient Client
+@inject IValidator<SaveBuildingRequest> Validator
+@inject NavigationManager Navigation
+@inject ILogger<BuildingEdit> Logger
+
+<PageTitle>@Heading · Reservo</PageTitle>
+<nav class="small mb-2"><a href="/manage/catalog">← Bâtiments &amp; équipements</a></nav>
+<h1>@Heading</h1>
+
+<ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="@ReturnPath" />
+
+@if (notFound)
+{
+    <p>Ce bâtiment n'existe pas.</p>
+}
+else if (editContext is not null)
+{
+    <EditForm EditContext="editContext" OnSubmit="SubmitAsync" FormName="save-building" class="card card-body shadow-sm col-lg-8">
+        <div class="row g-3">
+            <div class="col-md-5">
+                <label class="form-label" for="name">Nom</label>
+                <InputText id="name" class="form-control" @bind-Value="Model!.Name" />
+                <ValidationMessage For="() => Model!.Name" />
+            </div>
+            <div class="col-md-7">
+                <label class="form-label" for="address">Adresse</label>
+                <InputText id="address" class="form-control" @bind-Value="Model!.Address" />
+                <ValidationMessage For="() => Model!.Address" />
+            </div>
+        </div>
+        <div class="mt-4">
+            <button class="btn btn-primary" type="submit">Enregistrer</button>
+            <a class="btn btn-link" href="/manage/catalog">Annuler</a>
+        </div>
+    </EditForm>
+}
+
+@code {
+    [Parameter]
+    public int? Id { get; set; }
+
+    [SupplyParameterFromForm(FormName = "save-building")]
+    private SaveBuildingRequest? Model { get; set; }
+
+    private EditContext? editContext;
+    private ValidationMessageStore messages = default!;
+    private bool notFound;
+    private bool sessionExpired;
+    private string? error;
+
+    private string Heading => Id is null ? "Nouveau bâtiment" : "Modifier le bâtiment";
+
+    private string ReturnPath => Id is int id ? $"/manage/buildings/{id}" : "/manage/buildings/new";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Model is null)
+        {
+            try
+            {
+                Model = await LoadModelAsync();
+                if (Model is null)
+                {
+                    notFound = true;
+                    return;
+                }
+            }
+            catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+            {
+                Logger.LogError(exception, "Chargement du formulaire de bâtiment impossible.");
+                error = ApiErrors.Describe(exception);
+                sessionExpired = ApiErrors.IsUnauthorized(exception);
+                Model = new SaveBuildingRequest();
+            }
+        }
+
+        editContext = new EditContext(Model);
+        messages = new ValidationMessageStore(editContext);
+    }
+
+    private async Task<SaveBuildingRequest?> LoadModelAsync()
+    {
+        if (Id is not int id)
+            return new SaveBuildingRequest();
+
+        var buildings = await Client.GetBuildingsAsync(CancellationToken.None);
+        var building = buildings.SingleOrDefault(b => b.Id == id);
+        return building is null ? null : new SaveBuildingRequest { Name = building.Name, Address = building.Address };
+    }
+
+    private async Task SubmitAsync()
+    {
+        var model = Model ?? throw new InvalidOperationException("Modèle de formulaire absent.");
+        var context = editContext ?? throw new InvalidOperationException("Formulaire non initialisé.");
+        messages.Clear();
+        error = null;
+
+        var validation = await Validator.ValidateAsync(model);
+        if (!validation.IsValid)
+        {
+            foreach (var failure in validation.Errors)
+                messages.Add(context.Field(failure.PropertyName), failure.ErrorMessage);
+            context.NotifyValidationStateChanged();
+            return;
+        }
+
+        ApiResult<BuildingResponse> result;
+        try
+        {
+            result = Id is int id
+                ? await Client.UpdateBuildingAsync(id, model, CancellationToken.None)
+                : await Client.CreateBuildingAsync(model, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Enregistrement du bâtiment impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            return;
+        }
+
+        if (result.Errors is not null)
+        {
+            var known = typeof(SaveBuildingRequest).GetProperties().Select(p => p.Name).ToList();
+            foreach (var (field, fieldErrors) in result.Errors)
+            {
+                var match = known.FirstOrDefault(name => string.Equals(name, field, StringComparison.OrdinalIgnoreCase));
+                if (match is null)
+                    error = string.Join(" ", fieldErrors);
+                else
+                    messages.Add(context.Field(match), fieldErrors);
+            }
+            context.NotifyValidationStateChanged();
+            return;
+        }
+
+        if (result.Problem is not null)
+        {
+            error = result.Problem;
+            return;
+        }
+
+        Navigation.NavigateTo("/manage/catalog?saved=true", forceLoad: true);
+    }
+}

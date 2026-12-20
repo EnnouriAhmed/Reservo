@@ -1,0 +1,221 @@
+@page "/manage/rooms/new"
+@page "/manage/rooms/{Id:int}"
+@attribute [Authorize(Policy = AppPolicies.Manager)]
+@using FluentValidation
+@inject RoomsClient Client
+@inject IValidator<SaveRoomRequest> Validator
+@inject NavigationManager Navigation
+@inject ILogger<RoomEdit> Logger
+
+<PageTitle>@Heading · Reservo</PageTitle>
+<nav class="small mb-2"><a href="/manage/rooms">← Parc de salles</a></nav>
+<h1>@Heading</h1>
+
+<ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="@ReturnPath" />
+
+@if (notFound)
+{
+    <p>Cette salle n'existe pas.</p>
+}
+else if (editContext is not null)
+{
+    if (buildings.Count == 0 && error is null)
+    {
+        <div class="alert alert-info" role="status">
+            Aucun bâtiment n'existe encore. <a href="/manage/buildings/new">Ajoutez d'abord un bâtiment</a>.
+        </div>
+    }
+    <EditForm EditContext="editContext" OnSubmit="SubmitAsync" FormName="save-room" class="card card-body shadow-sm col-lg-8">
+        <div class="row g-3">
+            <div class="col-md-7">
+                <label class="form-label" for="name">Nom</label>
+                <InputText id="name" class="form-control" @bind-Value="Model!.Name" />
+                <ValidationMessage For="() => Model!.Name" />
+            </div>
+            <div class="col-md-5">
+                <label class="form-label" for="building">Bâtiment</label>
+                <InputSelect id="building" class="form-select" @bind-Value="Model!.BuildingId">
+                    <option value="0">Choisir…</option>
+                    @foreach (var building in buildings)
+                    {
+                        <option value="@building.Id">@building.Name</option>
+                    }
+                </InputSelect>
+                <ValidationMessage For="() => Model!.BuildingId" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="capacity">Capacité</label>
+                <InputNumber id="capacity" class="form-control" min="1" @bind-Value="Model!.Capacity" />
+                <ValidationMessage For="() => Model!.Capacity" />
+            </div>
+            <div class="col-md-8 d-flex align-items-end">
+                <div class="form-check form-switch mb-2">
+                    @* Case à cocher HTML simple : une case décochée n'est pas envoyée, on lit donc le formulaire brut. *@
+                    <input class="form-check-input" type="checkbox" role="switch" id="isActive" name="isActive" value="true" checked="@(Model!.IsActive)" />
+                    <label class="form-check-label" for="isActive">Réservable (salle active)</label>
+                </div>
+            </div>
+            <div class="col-12">
+                <label class="form-label" for="description">Description</label>
+                <InputTextArea id="description" class="form-control" rows="3" @bind-Value="Model!.Description" />
+                <ValidationMessage For="() => Model!.Description" />
+            </div>
+            <fieldset class="col-12">
+                <legend class="form-label fs-6">Équipements</legend>
+                <div class="d-flex flex-wrap gap-3">
+                    @foreach (var equipment in equipments)
+                    {
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="@($"equipment-{equipment.Id}")"
+                                   name="equipmentIds" value="@equipment.Id" checked="@(Model!.EquipmentIds.Contains(equipment.Id))" />
+                            <label class="form-check-label" for="@($"equipment-{equipment.Id}")">@equipment.Name</label>
+                        </div>
+                    }
+                </div>
+                <ValidationMessage For="() => Model!.EquipmentIds" />
+            </fieldset>
+        </div>
+        <div class="mt-4">
+            <button class="btn btn-primary" type="submit">Enregistrer</button>
+            <a class="btn btn-link" href="/manage/rooms">Annuler</a>
+        </div>
+    </EditForm>
+}
+
+@code {
+    [Parameter]
+    public int? Id { get; set; }
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "save-room")]
+    private SaveRoomRequest? Model { get; set; }
+
+    private EditContext? editContext;
+    private ValidationMessageStore messages = default!;
+    private List<BuildingResponse> buildings = [];
+    private List<EquipmentResponse> equipments = [];
+    private bool notFound;
+    private bool sessionExpired;
+    private string? error;
+
+    private string Heading => Id is null ? "Nouvelle salle" : "Modifier la salle";
+
+    private string ReturnPath => Id is int id ? $"/manage/rooms/{id}" : "/manage/rooms/new";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            buildings = await Client.GetBuildingsAsync(CancellationToken.None);
+            equipments = await Client.GetEquipmentsAsync(CancellationToken.None);
+
+            if (Model is null)
+            {
+                Model = await LoadModelAsync();
+                if (Model is null)
+                {
+                    notFound = true;
+                    return;
+                }
+            }
+            else
+            {
+                ReadRawCheckboxes(Model);
+            }
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Chargement du formulaire de salle impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            Model ??= new SaveRoomRequest();
+        }
+
+        editContext = new EditContext(Model);
+        messages = new ValidationMessageStore(editContext);
+    }
+
+    private async Task<SaveRoomRequest?> LoadModelAsync()
+    {
+        if (Id is not int id)
+            return new SaveRoomRequest { IsActive = true };
+
+        var room = await Client.GetRoomAsync(id, CancellationToken.None);
+        return room is null ? null : new SaveRoomRequest
+        {
+            Name = room.Name,
+            Description = room.Description,
+            Capacity = room.Capacity,
+            BuildingId = room.Building.Id,
+            IsActive = room.IsActive,
+            EquipmentIds = room.Equipments.Select(e => e.Id).ToList()
+        };
+    }
+
+    /// <summary>Cases à cocher hors du modèle lié : lues dans le formulaire posté.</summary>
+    private void ReadRawCheckboxes(SaveRoomRequest model)
+    {
+        var form = HttpContext.Request.Form;
+        model.IsActive = form["isActive"] == "true";
+        model.EquipmentIds = form["equipmentIds"]
+            .Select(value => int.TryParse(value, out var id) ? id : -1)
+            .ToList();
+    }
+
+    private async Task SubmitAsync()
+    {
+        var model = Model ?? throw new InvalidOperationException("Modèle de formulaire absent.");
+        var context = editContext ?? throw new InvalidOperationException("Formulaire non initialisé.");
+        messages.Clear();
+        error = null;
+
+        var validation = await Validator.ValidateAsync(model);
+        if (!validation.IsValid)
+        {
+            foreach (var failure in validation.Errors)
+                messages.Add(context.Field(failure.PropertyName), failure.ErrorMessage);
+            context.NotifyValidationStateChanged();
+            return;
+        }
+
+        ApiResult<RoomDetailResponse> result;
+        try
+        {
+            result = Id is int id
+                ? await Client.UpdateAsync(id, model, CancellationToken.None)
+                : await Client.CreateAsync(model, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Enregistrement de la salle impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            return;
+        }
+
+        if (result.Errors is not null)
+        {
+            var known = typeof(SaveRoomRequest).GetProperties().Select(p => p.Name).ToList();
+            foreach (var (field, fieldErrors) in result.Errors)
+            {
+                var match = known.FirstOrDefault(name => string.Equals(name, field, StringComparison.OrdinalIgnoreCase));
+                if (match is null)
+                    error = string.Join(" ", fieldErrors);
+                else
+                    messages.Add(context.Field(match), fieldErrors);
+            }
+            context.NotifyValidationStateChanged();
+            return;
+        }
+
+        if (result.Problem is not null)
+        {
+            error = result.Problem;
+            return;
+        }
+
+        Navigation.NavigateTo("/manage/rooms?saved=true", forceLoad: true);
+    }
+}

@@ -1,0 +1,142 @@
+@page "/manage/equipments/new"
+@page "/manage/equipments/{Id:int}"
+@attribute [Authorize(Policy = AppPolicies.Manager)]
+@using FluentValidation
+@inject RoomsClient Client
+@inject IValidator<SaveEquipmentRequest> Validator
+@inject NavigationManager Navigation
+@inject ILogger<EquipmentEdit> Logger
+
+<PageTitle>@Heading · Reservo</PageTitle>
+<nav class="small mb-2"><a href="/manage/catalog">← Bâtiments &amp; équipements</a></nav>
+<h1>@Heading</h1>
+
+<ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="@ReturnPath" />
+
+@if (notFound)
+{
+    <p>Cet équipement n'existe pas.</p>
+}
+else if (editContext is not null)
+{
+    <EditForm EditContext="editContext" OnSubmit="SubmitAsync" FormName="save-equipment" class="card card-body shadow-sm col-lg-6">
+        <div>
+            <label class="form-label" for="name">Nom</label>
+            <InputText id="name" class="form-control" @bind-Value="Model!.Name" />
+            <ValidationMessage For="() => Model!.Name" />
+        </div>
+        <div class="mt-4">
+            <button class="btn btn-primary" type="submit">Enregistrer</button>
+            <a class="btn btn-link" href="/manage/catalog">Annuler</a>
+        </div>
+    </EditForm>
+}
+
+@code {
+    [Parameter]
+    public int? Id { get; set; }
+
+    [SupplyParameterFromForm(FormName = "save-equipment")]
+    private SaveEquipmentRequest? Model { get; set; }
+
+    private EditContext? editContext;
+    private ValidationMessageStore messages = default!;
+    private bool notFound;
+    private bool sessionExpired;
+    private string? error;
+
+    private string Heading => Id is null ? "Nouvel équipement" : "Modifier l'équipement";
+
+    private string ReturnPath => Id is int id ? $"/manage/equipments/{id}" : "/manage/equipments/new";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Model is null)
+        {
+            try
+            {
+                Model = await LoadModelAsync();
+                if (Model is null)
+                {
+                    notFound = true;
+                    return;
+                }
+            }
+            catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+            {
+                Logger.LogError(exception, "Chargement du formulaire d'équipement impossible.");
+                error = ApiErrors.Describe(exception);
+                sessionExpired = ApiErrors.IsUnauthorized(exception);
+                Model = new SaveEquipmentRequest();
+            }
+        }
+
+        editContext = new EditContext(Model);
+        messages = new ValidationMessageStore(editContext);
+    }
+
+    private async Task<SaveEquipmentRequest?> LoadModelAsync()
+    {
+        if (Id is not int id)
+            return new SaveEquipmentRequest();
+
+        var equipments = await Client.GetEquipmentsAsync(CancellationToken.None);
+        var equipment = equipments.SingleOrDefault(e => e.Id == id);
+        return equipment is null ? null : new SaveEquipmentRequest { Name = equipment.Name };
+    }
+
+    private async Task SubmitAsync()
+    {
+        var model = Model ?? throw new InvalidOperationException("Modèle de formulaire absent.");
+        var context = editContext ?? throw new InvalidOperationException("Formulaire non initialisé.");
+        messages.Clear();
+        error = null;
+
+        var validation = await Validator.ValidateAsync(model);
+        if (!validation.IsValid)
+        {
+            foreach (var failure in validation.Errors)
+                messages.Add(context.Field(failure.PropertyName), failure.ErrorMessage);
+            context.NotifyValidationStateChanged();
+            return;
+        }
+
+        ApiResult<EquipmentResponse> result;
+        try
+        {
+            result = Id is int id
+                ? await Client.UpdateEquipmentAsync(id, model, CancellationToken.None)
+                : await Client.CreateEquipmentAsync(model, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Enregistrement de l'équipement impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            return;
+        }
+
+        if (result.Errors is not null)
+        {
+            var known = typeof(SaveEquipmentRequest).GetProperties().Select(p => p.Name).ToList();
+            foreach (var (field, fieldErrors) in result.Errors)
+            {
+                var match = known.FirstOrDefault(name => string.Equals(name, field, StringComparison.OrdinalIgnoreCase));
+                if (match is null)
+                    error = string.Join(" ", fieldErrors);
+                else
+                    messages.Add(context.Field(match), fieldErrors);
+            }
+            context.NotifyValidationStateChanged();
+            return;
+        }
+
+        if (result.Problem is not null)
+        {
+            error = result.Problem;
+            return;
+        }
+
+        Navigation.NavigateTo("/manage/catalog?saved=true", forceLoad: true);
+    }
+}

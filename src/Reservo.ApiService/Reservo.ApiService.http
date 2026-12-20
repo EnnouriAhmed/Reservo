@@ -1,0 +1,28 @@
+@Api = https://localhost:7379
+
+### Catalogue public
+GET {{Api}}/api/rooms
+Accept: application/json
+
+### Salles libres pour 8 personnes avec vidéoprojecteur (id 1 dans le jeu de démo)
+GET {{Api}}/api/rooms?minCapacity=8&equipmentId=1&freeFrom=2026-12-15T14:00&freeTo=2026-12-15T16:00
+
+### Détail d'une salle
+GET {{Api}}/api/rooms/2
+
+### Planning d'une journée (anonyme)
+GET {{Api}}/api/rooms/2/schedule?date=2026-12-15
+
+### Référentiels
+GET {{Api}}/api/buildings
+###
+GET {{Api}}/api/equipments
+
+### Sans jeton : 401 attendu
+GET {{Api}}/api/bookings/mine
+
+### Sans jeton : 401 attendu
+POST {{Api}}/api/bookings
+Content-Type: application/json
+
+{ "roomId": 2, "title": "Test", "start": "2026-12-15T09:00", "end": "2026-12-15T10:00", "attendees": 4 }

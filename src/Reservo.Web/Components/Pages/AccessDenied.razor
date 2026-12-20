@@ -1,0 +1,17 @@
+@page "/access-denied"
+@attribute [AllowAnonymous]
+
+<PageTitle>Accès refusé · Reservo</PageTitle>
+<h1>Accès refusé</h1>
+<p>Votre compte ne possède pas les droits nécessaires pour cette page.</p>
+<a href="/">Retour à l'accueil</a>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        HttpContext.Response.StatusCode = StatusCodes.Status403Forbidden;
+    }
+}

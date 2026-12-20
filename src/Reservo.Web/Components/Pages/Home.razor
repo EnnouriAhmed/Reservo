@@ -1,0 +1,65 @@
+@page "/"
+@inject TimeProvider Time
+
+<PageTitle>Reservo · Réservation de salles</PageTitle>
+
+<section class="hero mb-4">
+    <h1 class="display-6 fw-semibold">Une salle libre, tout de suite.</h1>
+    <p class="lead mb-0">
+        Reservo affiche en temps réel la disponibilité des salles de réunion de vos bâtiments.
+        Cherchez un créneau, réservez en quelques secondes, libérez la salle si vos plans changent.
+    </p>
+</section>
+
+<section class="card shadow-sm mb-4">
+    <div class="card-body">
+        <h2 class="h5">Trouver une salle libre</h2>
+        <form method="get" action="/rooms" class="row g-3 align-items-end">
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label" for="date">Date</label>
+                <input class="form-control" type="date" id="date" name="date" value="@DefaultDate" required />
+            </div>
+            <div class="col-6 col-lg-2">
+                <label class="form-label" for="from">De</label>
+                <input class="form-control" type="time" id="from" name="from" value="09:00" step="900" required />
+            </div>
+            <div class="col-6 col-lg-2">
+                <label class="form-label" for="to">À</label>
+                <input class="form-control" type="time" id="to" name="to" value="10:00" step="900" required />
+            </div>
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label" for="capacity">Personnes</label>
+                <input class="form-control" type="number" id="capacity" name="capacity" min="1" value="4" />
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <button class="btn btn-primary w-100" type="submit">Voir les salles libres</button>
+            </div>
+        </form>
+    </div>
+</section>
+
+<section class="row g-3">
+    <div class="col-md-4">
+        <div class="feature">
+            <h2 class="h6">1. Cherchez</h2>
+            <p>Filtrez par bâtiment, capacité, équipement ou créneau : seules les salles libres s'affichent.</p>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="feature">
+            <h2 class="h6">2. Réservez</h2>
+            <p>Connectez-vous avec votre compte et confirmez. Les doubles réservations sont impossibles.</p>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="feature">
+            <h2 class="h6">3. Libérez</h2>
+            <p>Un imprévu ? Annulez en un clic depuis « Mes réservations » : la salle redevient disponible.</p>
+        </div>
+    </div>
+</section>
+
+@code {
+    private string DefaultDate =>
+        DateOnly.FromDateTime(Time.GetLocalNow().DateTime).AddDays(1).ToString("yyyy-MM-dd");
+}

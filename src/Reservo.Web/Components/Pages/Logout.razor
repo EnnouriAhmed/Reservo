@@ -1,0 +1,25 @@
+@page "/logout"
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+
+<PageTitle>Déconnexion · Reservo</PageTitle>
+<h1>Déconnexion</h1>
+<p>Vous allez être déconnecté de Reservo et de votre session Keycloak.</p>
+<EditForm Model="form" OnSubmit="LogoutAsync" FormName="logout">
+    <button class="btn btn-outline-danger" type="submit">Confirmer la déconnexion</button>
+</EditForm>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private readonly object form = new();
+
+    // POST protégé par antiforgery : une simple visite (GET) ne déconnecte pas.
+    private async Task LogoutAsync()
+    {
+        await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        await HttpContext.SignOutAsync("oidc", new AuthenticationProperties { RedirectUri = "/" });
+    }
+}

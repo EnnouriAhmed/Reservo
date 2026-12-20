@@ -1,0 +1,44 @@
+@using System.Globalization
+
+@* Frise de la journée, de l'ouverture à la fermeture du site. *@
+<div class="day-timeline" role="img" aria-label="@Label">
+    @for (var hour = BookingRules.OpeningTime.Hour; hour <= BookingRules.ClosingTime.Hour; hour += 2)
+    {
+        <span class="tick" style="left: @(Percent(hour * 60))%">@(hour)h</span>
+    }
+    @foreach (var slot in Slots)
+    {
+        var start = Minutes(slot.Start);
+        var end = Minutes(slot.End);
+        <div class="busy" style="left: @(Percent(start))%; width: @(Width(start, end))%"
+             title="Occupé de @slot.Start.ToString("HH:mm") à @slot.End.ToString("HH:mm")"></div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ScheduleSlotResponse> Slots { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public DateOnly Date { get; set; }
+
+    private static readonly double OpenMinutes = BookingRules.OpeningTime.Hour * 60;
+    private static readonly double SpanMinutes = (BookingRules.ClosingTime - BookingRules.OpeningTime).TotalMinutes;
+
+    private string Label => $"{Slots.Count} créneau(x) occupé(s) le {Date:dddd d MMMM}";
+
+    /// <summary>Minutes depuis minuit, bornées à la journée affichée.</summary>
+    private double Minutes(DateTime value)
+    {
+        var dayStart = Date.ToDateTime(TimeOnly.MinValue);
+        var minutes = (value - dayStart).TotalMinutes;
+        return Math.Clamp(minutes, OpenMinutes, OpenMinutes + SpanMinutes);
+    }
+
+    // Culture invariante : une virgule décimale casserait la propriété CSS.
+    private static string Percent(double minutes) =>
+        ((minutes - OpenMinutes) / SpanMinutes * 100).ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string Width(double start, double end) =>
+        ((end - start) / SpanMinutes * 100).ToString("0.##", CultureInfo.InvariantCulture);
+}

@@ -1,0 +1,40 @@
+@inherits LayoutComponentBase
+
+<div class="page">
+    <div class="sidebar">
+        <NavMenu />
+    </div>
+
+    <main>
+        <div class="top-row px-4">
+            <AuthorizeView>
+                <Authorized>
+                    <span class="text-muted me-3">
+                        Connecté : <strong>@context.User.Identity?.Name</strong>
+                        @if (context.User.IsInRole(AppRoles.Manager))
+                        {
+                            <span class="badge text-bg-warning ms-1">Gestionnaire</span>
+                        }
+                        else
+                        {
+                            <span class="badge text-bg-secondary ms-1">Membre</span>
+                        }
+                    </span>
+                </Authorized>
+                <NotAuthorized>
+                    <a class="btn btn-sm btn-outline-primary" href="/login">Se connecter</a>
+                </NotAuthorized>
+            </AuthorizeView>
+        </div>
+
+        <article class="content px-4">
+            @Body
+        </article>
+    </main>
+</div>
+
+<div id="blazor-error-ui">
+    Une erreur inattendue est survenue.
+    <a href="" class="reload">Recharger</a>
+    <a class="dismiss">🗙</a>
+</div>

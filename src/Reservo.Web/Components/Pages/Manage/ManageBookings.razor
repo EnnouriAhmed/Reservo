@@ -1,0 +1,165 @@
+@page "/manage/bookings"
+@attribute [Authorize(Policy = AppPolicies.Manager)]
+@using System.Globalization
+@inject BookingsClient Client
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+@inject ILogger<ManageBookings> Logger
+
+<PageTitle>Réservations &amp; occupation · Reservo</PageTitle>
+<h1>Réservations &amp; occupation</h1>
+
+<form method="get" action="/manage/bookings" class="row g-3 align-items-end mb-4">
+    <div class="col-sm-4 col-lg-3">
+        <label class="form-label" for="from">Du</label>
+        <input class="form-control" type="date" id="from" name="from" value="@Format(from)" />
+    </div>
+    <div class="col-sm-4 col-lg-3">
+        <label class="form-label" for="to">Au (exclu)</label>
+        <input class="form-control" type="date" id="to" name="to" value="@Format(to)" />
+    </div>
+    <div class="col-sm-4 col-lg-3">
+        <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="cancelled" name="cancelled" value="true" checked="@(ShowCancelled == true)" />
+            <label class="form-check-label" for="cancelled">Inclure les annulées</label>
+        </div>
+    </div>
+    <div class="col-sm-12 col-lg-3">
+        <button class="btn btn-primary w-100" type="submit">Afficher</button>
+    </div>
+</form>
+
+@if (Cancelled == true)
+{
+    <div class="alert alert-info" role="status">Réservation annulée.</div>
+}
+<ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="/manage/bookings" />
+
+@if (occupancy is not null)
+{
+    <section class="card shadow-sm mb-4">
+        <div class="card-body">
+            <h2 class="h5">Taux d'occupation (jours ouvrés, @BookingRules.OpeningTime.ToString("HH:mm")–@BookingRules.ClosingTime.ToString("HH:mm"))</h2>
+            @foreach (var room in occupancy)
+            {
+                <div class="occupancy-row">
+                    <span class="occupancy-label">@room.RoomName</span>
+                    <div class="progress flex-grow-1" role="progressbar" aria-label="@room.RoomName"
+                         aria-valuenow="@(Percent(room.OccupancyRate))" aria-valuemin="0" aria-valuemax="100">
+                        <div class="progress-bar" style="width: @(Percent(room.OccupancyRate))%"></div>
+                    </div>
+                    <span class="occupancy-value">@(Percent(room.OccupancyRate)) % · @room.BookingCount résa · @room.BookedHours.ToString("0.#") h</span>
+                </div>
+            }
+        </div>
+    </section>
+}
+
+@if (bookings is not null)
+{
+    <h2 class="h5">@bookings.Count réservation(s) sur la période</h2>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead>
+                <tr><th>Quand</th><th>Salle</th><th>Objet</th><th>Réservé par</th><th>Pers.</th><th></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var booking in bookings)
+                {
+                    <tr class="@(booking.IsCancelled ? "text-decoration-line-through text-muted" : null)">
+                        <td>@booking.Start.ToString("ddd d MMM HH:mm")–@booking.End.ToString("HH:mm")</td>
+                        <td>@booking.RoomName</td>
+                        <td>@booking.Title</td>
+                        <td>@booking.OwnerUsername</td>
+                        <td>@booking.Attendees</td>
+                        <td class="text-end">
+                            @if (!booking.IsCancelled && booking.End > now)
+                            {
+                                <form method="post" @formname="@($"admin-cancel-{booking.Id}")" @onsubmit="() => CancelAsync(booking.Id)">
+                                    <AntiforgeryToken />
+                                    <button class="btn btn-sm btn-outline-danger" type="submit">Annuler</button>
+                                </form>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "from")]
+    public string? FromParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")]
+    public string? ToParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "cancelled")]
+    public bool? ShowCancelled { get; set; }
+
+    [SupplyParameterFromQuery(Name = "done")]
+    public bool? Cancelled { get; set; }
+
+    private DateOnly from;
+    private DateOnly to;
+    private DateTime now;
+    private List<BookingResponse>? bookings;
+    private List<RoomOccupancyResponse>? occupancy;
+    private bool sessionExpired;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        now = Time.GetLocalNow().DateTime;
+        from = Parse(FromParam) ?? DateOnly.FromDateTime(now);
+        to = Parse(ToParam) ?? from.AddDays(7);
+        if (to <= from)
+            to = from.AddDays(1);
+
+        try
+        {
+            occupancy = await Client.GetOccupancyAsync(from, to, CancellationToken.None);
+            bookings = await Client.GetAllAsync(from, to, ShowCancelled == true, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Lecture des réservations impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+        }
+    }
+
+    private async Task CancelAsync(int id)
+    {
+        ApiResult<object> result;
+        try
+        {
+            result = await Client.CancelAsync(id, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Annulation de la réservation {Id} impossible.", id);
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            return;
+        }
+
+        if (!result.IsSuccess)
+        {
+            error = result.Problem ?? "L'annulation a échoué.";
+            return;
+        }
+
+        Navigation.NavigateTo($"/manage/bookings?from={Format(from)}&to={Format(to)}&done=true", forceLoad: true);
+    }
+
+    private static DateOnly? Parse(string? value) =>
+        DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? date
+            : null;
+
+    private static string Format(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static string Percent(double rate) => (rate * 100).ToString("0", CultureInfo.InvariantCulture);
+}

@@ -1,0 +1,237 @@
+@page "/rooms/{RoomId:int}/book"
+@attribute [Authorize(Policy = AppPolicies.Member)]
+@using System.Globalization
+@using FluentValidation
+@inject RoomsClient Rooms
+@inject BookingsClient Bookings
+@inject IValidator<CreateBookingRequest> Validator
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+@inject ILogger<BookRoom> Logger
+
+<PageTitle>Réserver · Reservo</PageTitle>
+
+<nav class="small mb-2"><a href="@($"/rooms/{RoomId}")">← Retour à la salle</a></nav>
+
+@if (notFound)
+{
+    <h1>Salle introuvable</h1>
+    <a href="/rooms">Retour aux salles</a>
+}
+else
+{
+    <h1>Réserver @(room?.Name ?? "une salle")</h1>
+    if (room is not null)
+    {
+        <p class="text-muted">@room.Building.Name · @room.Capacity place(s) · ouvert de @BookingRules.OpeningTime.ToString("HH:mm") à @BookingRules.ClosingTime.ToString("HH:mm")</p>
+    }
+
+    <ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="@($"/rooms/{RoomId}/book")" />
+
+    <div class="row g-4">
+        <div class="col-lg-6">
+            <EditForm EditContext="editContext" OnSubmit="SubmitAsync" FormName="book-room" class="card card-body shadow-sm">
+                <div class="mb-3">
+                    <label class="form-label" for="title">Objet de la réunion</label>
+                    <InputText id="title" class="form-control" @bind-Value="Model!.Title" placeholder="Ex. Point d'équipe hebdo" />
+                    <ValidationMessage For="() => Model!.Title" />
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-6">
+                        <label class="form-label" for="start">Début</label>
+                        <InputDate Type="InputDateType.DateTimeLocal" id="start" class="form-control" step="900" @bind-Value="Model!.Start" />
+                        <ValidationMessage For="() => Model!.Start" />
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label" for="end">Fin</label>
+                        <InputDate Type="InputDateType.DateTimeLocal" id="end" class="form-control" step="900" @bind-Value="Model!.End" />
+                        <ValidationMessage For="() => Model!.End" />
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="attendees">Nombre de participants</label>
+                    <InputNumber id="attendees" class="form-control" min="1" max="@(room?.Capacity)" @bind-Value="Model!.Attendees" />
+                    <ValidationMessage For="() => Model!.Attendees" />
+                </div>
+                <button class="btn btn-primary" type="submit" disabled="@(room is { IsActive: false })">Confirmer la réservation</button>
+            </EditForm>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="card card-body shadow-sm">
+                <h2 class="h6">Occupation le @(Model!.Start.ToString("dddd d MMMM"))</h2>
+                <DayTimeline Slots="slots" Date="DateOnly.FromDateTime(Model!.Start)" />
+                @if (slots.Count == 0)
+                {
+                    <p class="small text-success mt-3 mb-0">Aucune réservation ce jour-là.</p>
+                }
+                else
+                {
+                    <ul class="small mt-3 mb-0">
+                        @foreach (var slot in slots)
+                        {
+                            <li>Occupée de @slot.Start.ToString("HH:mm") à @slot.End.ToString("HH:mm")</li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int RoomId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "start")]
+    public string? StartParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "end")]
+    public string? EndParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "date")]
+    public string? DateParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "attendees")]
+    public int? AttendeesParam { get; set; }
+
+    [SupplyParameterFromForm(FormName = "book-room")]
+    private CreateBookingRequest? Model { get; set; }
+
+    private EditContext editContext = default!;
+    private ValidationMessageStore messages = default!;
+    private RoomDetailResponse? room;
+    private List<ScheduleSlotResponse> slots = [];
+    private bool notFound;
+    private bool sessionExpired;
+    private string? error;
+
+    protected override void OnInitialized()
+    {
+        Model ??= CreateDefaultModel();
+        Model.RoomId = RoomId; // La salle vient de l'URL, jamais du formulaire.
+        editContext = new EditContext(Model);
+        messages = new ValidationMessageStore(editContext);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            room = await Rooms.GetRoomAsync(RoomId, CancellationToken.None);
+            notFound = room is null;
+            if (room is not null)
+                slots = await Rooms.GetScheduleAsync(RoomId, DateOnly.FromDateTime(Model!.Start), CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Lecture de la salle {RoomId} impossible.", RoomId);
+            error = ApiErrors.Describe(exception);
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        var model = Model ?? throw new InvalidOperationException("Modèle de formulaire absent.");
+        messages.Clear();
+        error = null;
+
+        var validation = await Validator.ValidateAsync(model);
+        if (!validation.IsValid)
+        {
+            foreach (var failure in validation.Errors)
+                messages.Add(editContext.Field(failure.PropertyName), failure.ErrorMessage);
+            editContext.NotifyValidationStateChanged();
+            return;
+        }
+
+        ApiResult<BookingResponse> result;
+        try
+        {
+            result = await Bookings.CreateAsync(model, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Création de réservation impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            return;
+        }
+
+        if (result.Errors is not null)
+        {
+            var known = new[]
+            {
+                nameof(CreateBookingRequest.Title), nameof(CreateBookingRequest.Start),
+                nameof(CreateBookingRequest.End), nameof(CreateBookingRequest.Attendees)
+            };
+            var general = new List<string>();
+            foreach (var (field, fieldErrors) in result.Errors)
+            {
+                var match = known.FirstOrDefault(name => string.Equals(name, field, StringComparison.OrdinalIgnoreCase));
+                if (match is null)
+                    general.AddRange(fieldErrors);
+                else
+                    messages.Add(editContext.Field(match), fieldErrors);
+            }
+
+            if (general.Count > 0)
+                error = string.Join(" ", general);
+            editContext.NotifyValidationStateChanged();
+            return;
+        }
+
+        if (result.Problem is not null)
+        {
+            error = result.Problem;
+            return;
+        }
+
+        Navigation.NavigateTo($"/my-bookings?created={result.Value!.Id}", forceLoad: true);
+    }
+
+    private CreateBookingRequest CreateDefaultModel()
+    {
+        const string format = "yyyy-MM-ddTHH:mm";
+        var culture = CultureInfo.InvariantCulture;
+        var now = Time.GetLocalNow().DateTime;
+
+        DateTime start;
+        DateTime end;
+        if (DateTime.TryParseExact(StartParam, format, culture, DateTimeStyles.None, out var parsedStart)
+            && DateTime.TryParseExact(EndParam, format, culture, DateTimeStyles.None, out var parsedEnd))
+        {
+            (start, end) = (parsedStart, parsedEnd);
+        }
+        else
+        {
+            start = DateOnly.TryParseExact(DateParam, "yyyy-MM-dd", culture, DateTimeStyles.None, out var day)
+                ? NextSlot(day.ToDateTime(new TimeOnly(9, 0)), now)
+                : NextSlot(now, now);
+            end = start.AddHours(1);
+        }
+
+        return new CreateBookingRequest
+        {
+            RoomId = RoomId,
+            Start = start,
+            End = end,
+            Attendees = AttendeesParam is > 0 ? AttendeesParam.Value : 1
+        };
+    }
+
+    /// <summary>Créneau par défaut : l'heure voulue si elle est future, sinon la prochaine heure pleine,
+    /// ramenée dans les horaires d'ouverture.</summary>
+    private static DateTime NextSlot(DateTime wanted, DateTime now)
+    {
+        var candidate = wanted > now ? wanted : now.Date.AddHours(now.Hour + 1);
+
+        var opening = BookingRules.OpeningTime.ToTimeSpan();
+        var lastStart = BookingRules.ClosingTime.ToTimeSpan() - TimeSpan.FromHours(1);
+        if (candidate.TimeOfDay < opening)
+            return candidate.Date + opening;
+        if (candidate.TimeOfDay > lastStart)
+            return candidate.Date.AddDays(1).AddHours(9);
+        return candidate;
+    }
+}

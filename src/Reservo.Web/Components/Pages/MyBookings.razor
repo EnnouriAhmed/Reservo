@@ -1,0 +1,146 @@
+@page "/my-bookings"
+@attribute [Authorize(Policy = AppPolicies.Member)]
+@inject BookingsClient Client
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+@inject ILogger<MyBookings> Logger
+
+<PageTitle>Mes réservations · Reservo</PageTitle>
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="mb-0">Mes réservations</h1>
+    <a class="btn btn-primary" href="/rooms">Nouvelle réservation</a>
+</div>
+
+@if (Created is not null)
+{
+    <div class="alert alert-success" role="status">Réservation confirmée. La salle est à vous !</div>
+}
+@if (Cancelled == true)
+{
+    <div class="alert alert-info" role="status">Réservation annulée : le créneau est de nouveau disponible.</div>
+}
+<ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="/my-bookings" />
+
+@if (bookings is not null)
+{
+    <h2 class="h5 mt-4">À venir</h2>
+    if (upcoming.Count == 0)
+    {
+        <p class="text-muted">Aucune réservation à venir.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr><th>Quand</th><th>Salle</th><th>Objet</th><th>Participants</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var booking in upcoming)
+                    {
+                        <tr class="@(booking.Id == Created ? "table-success" : null)">
+                            <td>
+                                @booking.Start.ToString("ddd d MMM")<br />
+                                <span class="text-muted">@booking.Start.ToString("HH:mm") – @booking.End.ToString("HH:mm")</span>
+                            </td>
+                            <td><a href="@($"/rooms/{booking.RoomId}")">@booking.RoomName</a><br /><span class="text-muted small">@booking.BuildingName</span></td>
+                            <td>@booking.Title</td>
+                            <td>@booking.Attendees</td>
+                            <td class="text-end">
+                                <form method="post" @formname="@($"cancel-{booking.Id}")" @onsubmit="() => CancelAsync(booking.Id)">
+                                    <AntiforgeryToken />
+                                    <button class="btn btn-sm btn-outline-danger" type="submit">Annuler</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <h2 class="h5 mt-4">Historique</h2>
+    if (history.Count == 0)
+    {
+        <p class="text-muted">Rien pour l'instant.</p>
+    }
+    else
+    {
+        <ul class="list-unstyled">
+            @foreach (var booking in history)
+            {
+                <li class="mb-1 text-muted">
+                    @booking.Start.ToString("d MMM yyyy, HH:mm") · @booking.RoomName · @booking.Title
+                    @if (booking.IsCancelled)
+                    {
+                        <span class="badge text-bg-light border ms-1">annulée</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "created")]
+    public int? Created { get; set; }
+
+    [SupplyParameterFromQuery(Name = "cancelled")]
+    public bool? Cancelled { get; set; }
+
+    private List<BookingResponse>? bookings;
+    private List<BookingResponse> upcoming = [];
+    private List<BookingResponse> history = [];
+    private bool sessionExpired;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            bookings = await Client.GetMineAsync(CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Lecture des réservations impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            return;
+        }
+
+        var now = Time.GetLocalNow().DateTime;
+        upcoming = bookings
+            .Where(b => !b.IsCancelled && b.End > now)
+            .OrderBy(b => b.Start)
+            .ToList();
+        history = bookings
+            .Where(b => b.IsCancelled || b.End <= now)
+            .OrderByDescending(b => b.Start)
+            .ToList();
+    }
+
+    private async Task CancelAsync(int id)
+    {
+        ApiResult<object> result;
+        try
+        {
+            result = await Client.CancelAsync(id, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Annulation de la réservation {Id} impossible.", id);
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+            return;
+        }
+
+        if (!result.IsSuccess)
+        {
+            error = result.Problem ?? "L'annulation a échoué.";
+            return;
+        }
+
+        // Post/Redirect/Get : un rafraîchissement ne renvoie pas le formulaire.
+        Navigation.NavigateTo("/my-bookings?cancelled=true", forceLoad: true);
+    }
+}

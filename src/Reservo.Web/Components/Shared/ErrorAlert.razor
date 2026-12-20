@@ -1,0 +1,22 @@
+@if (Message is not null)
+{
+    <div class="alert alert-danger" role="alert">
+        @Message
+        @if (ShowLogin)
+        {
+            <a class="alert-link ms-2" href="@($"/login?returnUrl={Uri.EscapeDataString(ReturnUrl)}")">Se reconnecter</a>
+        }
+    </div>
+}
+
+@code {
+    [Parameter]
+    public string? Message { get; set; }
+
+    /// <summary>Affiche un lien de reconnexion (session expirée).</summary>
+    [Parameter]
+    public bool ShowLogin { get; set; }
+
+    [Parameter]
+    public string ReturnUrl { get; set; } = "/";
+}

@@ -1,0 +1,171 @@
+@page "/rooms"
+@using System.Globalization
+@inject RoomsClient Client
+@inject ILogger<Rooms> Logger
+
+<PageTitle>Salles · Reservo</PageTitle>
+<h1>Salles</h1>
+
+<form method="get" action="/rooms" class="card card-body shadow-sm mb-4">
+    <div class="row g-3 align-items-end">
+        <div class="col-md-4 col-lg-3">
+            <label class="form-label" for="building">Bâtiment</label>
+            <select class="form-select" id="building" name="building">
+                <option value="">Tous</option>
+                @foreach (var b in buildings)
+                {
+                    <option value="@b.Id" selected="@(Building == b.Id)">@b.Name</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4 col-lg-2">
+            <label class="form-label" for="capacity">Personnes (min.)</label>
+            <input class="form-control" type="number" min="1" id="capacity" name="capacity" value="@Capacity" />
+        </div>
+        <div class="col-md-4 col-lg-3">
+            <label class="form-label" for="equipment">Équipement</label>
+            <select class="form-select" id="equipment" name="equipment">
+                <option value="">Indifférent</option>
+                @foreach (var e in equipments)
+                {
+                    <option value="@e.Id" selected="@(Equipment == e.Id)">@e.Name</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4 col-lg-2">
+            <label class="form-label" for="date">Libre le</label>
+            <input class="form-control" type="date" id="date" name="date" value="@Date" />
+        </div>
+        <div class="col-6 col-md-2 col-lg-1">
+            <label class="form-label" for="from">De</label>
+            <input class="form-control" type="time" step="900" id="from" name="from" value="@From" />
+        </div>
+        <div class="col-6 col-md-2 col-lg-1">
+            <label class="form-label" for="to">À</label>
+            <input class="form-control" type="time" step="900" id="to" name="to" value="@To" />
+        </div>
+    </div>
+    <div class="mt-3 d-flex gap-2">
+        <button class="btn btn-primary" type="submit">Filtrer</button>
+        <a class="btn btn-outline-secondary" href="/rooms">Réinitialiser</a>
+    </div>
+</form>
+
+<ErrorAlert Message="@error" />
+
+@if (slot is not null)
+{
+    <p class="text-muted">
+        Salles libres le <strong>@slot.Value.From.ToString("dddd d MMMM")</strong>
+        de <strong>@slot.Value.From.ToString("HH:mm")</strong> à <strong>@slot.Value.To.ToString("HH:mm")</strong>.
+    </p>
+}
+
+@if (rooms is not null)
+{
+    if (rooms.Count == 0)
+    {
+        <p>Aucune salle ne correspond à ces critères. Essayez un autre créneau ou moins de filtres.</p>
+    }
+    else
+    {
+        <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
+            @foreach (var room in rooms)
+            {
+                <div class="col">
+                    <RoomCard Room="room">
+                        @if (slot is not null)
+                        {
+                            <a class="btn btn-sm btn-primary" href="@BookingLink(room.Id)">Réserver ce créneau</a>
+                        }
+                        else
+                        {
+                            <a class="btn btn-sm btn-outline-primary" href="@($"/rooms/{room.Id}")">Voir le planning</a>
+                        }
+                    </RoomCard>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "building")]
+    public int? Building { get; set; }
+
+    [SupplyParameterFromQuery(Name = "capacity")]
+    public int? Capacity { get; set; }
+
+    [SupplyParameterFromQuery(Name = "equipment")]
+    public int? Equipment { get; set; }
+
+    [SupplyParameterFromQuery(Name = "date")]
+    public string? Date { get; set; }
+
+    [SupplyParameterFromQuery(Name = "from")]
+    public string? From { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")]
+    public string? To { get; set; }
+
+    private List<BuildingResponse> buildings = [];
+    private List<EquipmentResponse> equipments = [];
+    private List<RoomSummaryResponse>? rooms;
+    private (DateTime From, DateTime To)? slot;
+    private string? error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        error = null;
+        slot = null;
+
+        if (!string.IsNullOrEmpty(Date))
+        {
+            if (TryParseSlot(Date, From, To, out var parsed))
+                slot = parsed;
+            else
+                error = "Indiquez une date et un créneau valides (l'heure de fin doit suivre l'heure de début).";
+        }
+
+        try
+        {
+            buildings = await Client.GetBuildingsAsync(CancellationToken.None);
+            equipments = await Client.GetEquipmentsAsync(CancellationToken.None);
+            var search = new RoomSearch(
+                Building,
+                Capacity,
+                Equipment,
+                slot?.From,
+                slot?.To);
+            rooms = await Client.SearchAsync(search, CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Recherche de salles impossible.");
+            error = ApiErrors.Describe(exception);
+        }
+    }
+
+    private string BookingLink(int roomId)
+    {
+        var (from, to) = slot!.Value;
+        var query = $"start={Uri.EscapeDataString(from.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture))}"
+            + $"&end={Uri.EscapeDataString(to.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture))}";
+        if (Capacity is int capacity)
+            query += $"&attendees={capacity}";
+        return $"/rooms/{roomId}/book?{query}";
+    }
+
+    private static bool TryParseSlot(string date, string? from, string? to, out (DateTime From, DateTime To) result)
+    {
+        result = default;
+        if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            || !TimeOnly.TryParse(from, CultureInfo.InvariantCulture, out var start)
+            || !TimeOnly.TryParse(to, CultureInfo.InvariantCulture, out var end)
+            || end <= start)
+            return false;
+
+        result = (day.ToDateTime(start), day.ToDateTime(end));
+        return true;
+    }
+}

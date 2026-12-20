@@ -1,0 +1,5 @@
+{
+  "appHost": {
+    "path": "src/Reservo.AppHost/Reservo.AppHost.csproj"
+  }
+}

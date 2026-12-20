@@ -1,0 +1,102 @@
+@page "/manage/catalog"
+@attribute [Authorize(Policy = AppPolicies.Manager)]
+@inject RoomsClient Client
+@inject ILogger<ManageCatalog> Logger
+
+<PageTitle>Bâtiments &amp; équipements · Reservo</PageTitle>
+<h1 class="mb-3">Bâtiments &amp; équipements</h1>
+
+@if (Saved == true)
+{
+    <div class="alert alert-success" role="status">Modification enregistrée.</div>
+}
+<ErrorAlert Message="@error" ShowLogin="sessionExpired" ReturnUrl="/manage/catalog" />
+
+@if (buildings is not null && equipments is not null)
+{
+    <section class="mb-5">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h4 mb-0">Bâtiments</h2>
+            <a class="btn btn-primary" href="/manage/buildings/new">Ajouter un bâtiment</a>
+        </div>
+        @if (buildings.Count == 0)
+        {
+            <p class="text-body-secondary">Aucun bâtiment pour l'instant. Commencez par en ajouter un : une salle doit appartenir à un bâtiment.</p>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                        <tr><th>Nom</th><th>Adresse</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var building in buildings)
+                        {
+                            <tr>
+                                <td>@building.Name</td>
+                                <td>@building.Address</td>
+                                <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="@($"/manage/buildings/{building.Id}")">Modifier</a></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h4 mb-0">Équipements</h2>
+            <a class="btn btn-primary" href="/manage/equipments/new">Ajouter un équipement</a>
+        </div>
+        @if (equipments.Count == 0)
+        {
+            <p class="text-body-secondary">Aucun équipement pour l'instant.</p>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                        <tr><th>Nom</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var equipment in equipments)
+                        {
+                            <tr>
+                                <td>@equipment.Name</td>
+                                <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="@($"/manage/equipments/{equipment.Id}")">Modifier</a></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "saved")]
+    public bool? Saved { get; set; }
+
+    private List<BuildingResponse>? buildings;
+    private List<EquipmentResponse>? equipments;
+    private bool sessionExpired;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            buildings = await Client.GetBuildingsAsync(CancellationToken.None);
+            equipments = await Client.GetEquipmentsAsync(CancellationToken.None);
+        }
+        catch (Exception exception) when (ApiErrors.IsApiFailure(exception))
+        {
+            Logger.LogError(exception, "Lecture des bâtiments et équipements impossible.");
+            error = ApiErrors.Describe(exception);
+            sessionExpired = ApiErrors.IsUnauthorized(exception);
+        }
+    }
+}

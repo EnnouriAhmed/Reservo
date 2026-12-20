@@ -1,0 +1,20 @@
+## .NET build output
+bin/
+obj/
+TestResults/
+
+## User-specific and IDE files
+*.user
+*.suo
+.vs/
+.idea/
+.vscode/
+
+## Secrets locaux (ne jamais versionner)
+.env
+*.secrets.json
+appsettings.*.local.json
+
+## OS
+.DS_Store
+Thumbs.db
