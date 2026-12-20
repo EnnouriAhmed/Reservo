@@ -74,7 +74,7 @@ Le certificat HTTPS de développement doit être approuvé : `dotnet dev-certs h
 ## Lancer l'application
 
 ```bash
-git clone https://github.com/EnnouriAhmed/Reservo.git && cd reservo
+git clone https://github.com/EnnouriAhmed/Reservo.git && cd Reservo
 aspire run            # ou : dotnet run --project src/Reservo.AppHost
 ```
 
